@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+// voice-mech: the fixes that need no model. deterministic edits for the common assistant tells:
+// em-dashes, a space before a comma, bold, semicolons, stock openers and closers, and a fixed map of
+// formal connectors. meaning is never touched: no word is replaced unless it is in the map below.
+// free and instant, so run it first; voice-fix is for whatever is left.
+//
+// usage: voice-mech [file] [--lowercase yes]    # reads the file or stdin, prints the text
+//   --lowercase yes   also lowercases sentence starts and "i" (for people who write that way)
+'use strict';
+const fs = require('node:fs');
+const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
+const positional = process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && !(all[i - 1] || '').startsWith('--'));
+let t = fs.readFileSync(positional[0] || 0, 'utf8').replace(/\r/g, '');
+
+// punctuation
+t = t.replace(/\s*[—–]\s*/g, ', ');                       // em/en dash to a comma
+t = t.replace(/\s+,/g, ',');                              // never a space before a comma
+t = t.replace(/\*\*([^*\n]+)\*\*/g, '$1');                // bold off
+const LOWER = arg('--lowercase', 'no') === 'yes';
+t = t.replace(/;\s+([a-zA-Z])/g, (m, c) => '. ' + (LOWER ? c : c.toUpperCase()));   // semicolons end the sentence
+// stock openers and closers
+t = t.replace(/^(?:great question|certainly|absolutely|sure thing|of course|i'd be happy to help(?: with that)?|happy to help)[.!:]?\s*/i, '');
+t = t.replace(/\n*(?:let me know if (?:you|there)[^\n]*|i hope this helps[^\n]*|feel free to [^\n]*|hope that helps[^\n]*)\s*$/i, '');
+t = t.replace(/(?:^|\.\s+)to summarize,?\s*/gi, (m) => m.startsWith('.') ? '. ' : '');
+// formal connectors, fixed map only
+const MAP = [[/\bhowever,?\s/gi, 'but '], [/\btherefore,?\s/gi, 'so '], [/\badditionally,?\s/gi, 'also '], [/\bmoreover,?\s/gi, 'also '],
+  [/\butilize\b/gi, 'use'], [/\bin order to\b/gi, 'to'], [/\bspecifically,\s/gi, ''], [/\bfurthermore,?\s/gi, 'and ']];
+// keep the case of what was there: "However," at a sentence start becomes "But", not "but"
+for (const [re, to] of MAP) t = t.replace(re, (m) => /^[A-Z]/.test(m) && to ? to[0].toUpperCase() + to.slice(1) : to);
+if (LOWER) {
+  t = t.replace(/(^|[.!?]\s+|\n\s*(?:[-*]|\d+\.)?\s*)([A-Z])([a-z])/g, (m, pre, c, rest) => pre + c.toLowerCase() + rest);
+  t = t.replace(/\bI\b/g, 'i');
+}
+t = t.replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+process.stdout.write(t + '\n');

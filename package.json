@@ -1,0 +1,17 @@
+{
+  "name": "@royashbrook/voice-score",
+  "version": "0.1.0",
+  "description": "does this read like you wrote it, or like an ai did? a local model trained on your own chat with coding agents.",
+  "license": "MIT",
+  "author": "Roy Ashbrook",
+  "repository": { "type": "git", "url": "git+https://github.com/royashbrook/voice-score.git" },
+  "bin": {
+    "voice-score": "bin/voice-score",
+    "voice-mech": "bin/voice-mech",
+    "voice-fix": "bin/voice-fix"
+  },
+  "files": ["bin", "SKILL.md", "README.md", "LICENSE"],
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "bash test/run.sh" },
+  "keywords": ["claude-code", "codex", "agent-skill", "writing", "voice", "authorship", "classifier"]
+}

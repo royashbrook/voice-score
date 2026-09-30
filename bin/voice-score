@@ -1,0 +1,329 @@
+#!/usr/bin/env node
+// voice-score: does this text read like YOU wrote it, or like an ai assistant? authorship
+// attribution, the 1990s way: hashed character n-grams (1-4) plus a few shape stats, logistic
+// regression by sgd. no base model, no gpu, no network. trains in seconds, scores in microseconds.
+//
+// the training data is your own chat with coding agents, already on disk: what you typed is "you",
+// what the agent wrote back is "agent". nothing leaves the machine.
+//
+// usage:
+//   voice-score setup [--since 2026-01-01]          # corpus + train in one go (start here)
+//   voice-score corpus [--since D] [--min 15] [--max 3000] [--out f]   # extract your turns
+//   voice-score train [corpus.jsonl ...] [--out model.json] [--epochs 6] [--holdout 0.1]
+//   voice-score eval <corpus.jsonl> [--model m]      # accuracy on a labeled file
+//   voice-score score [file] [--model m]             # one text (file or stdin): {"p_you","verdict"}
+//   voice-score score --json <texts.json>            # a json array of strings
+//   voice-score explain [file] [--model m]           # what pushed the score: words + shape stats
+//
+// files live in ~/.voice-score (override with VOICE_SCORE_HOME): corpus.jsonl and model.json.
+// the model is weights only, but it is a statistical fingerprint of how you write. keep it private.
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const zlib = require('node:zlib');
+
+const HOME = process.env.VOICE_SCORE_HOME || path.join(os.homedir(), '.voice-score');
+const DIM = 1 << 18;           // hashed feature space
+const NGRAM_MAX = 4;
+const STAT_BASE = DIM;          // dense shape stats live after the hashed block
+const STATS = ['lower_ratio', 'upper_start_ratio', 'avg_sentence_len', 'comma_rate', 'bold_rate',
+  'header_rate', 'bullet_rate', 'emoticon_rate', 'question_rate', 'len_log', 'newline_rate',
+  'digit_rate', 'paren_rate', 'ellipsis_rate', 'contraction_rate', 'em_dash_rate'];
+const N_FEATURES = DIM + STATS.length;
+
+const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
+const cmd = process.argv[2];
+// every flag takes a value, so a positional is anything that is not a flag or a flag's value
+const positional = process.argv.slice(3).filter((a, i, all) => !a.startsWith('--') && !(all[i - 1] || '').startsWith('--'));
+
+// ---------------------------------------------------------------------------------------------
+// features
+
+// fnv-1a 32-bit, cheap and stable across runs and machines
+function h32(s) { let x = 0x811c9dc5; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; } return x; }
+
+function stats(t) {
+  const letters = t.replace(/[^A-Za-z]/g, '');
+  const lower = letters ? (letters.replace(/[^a-z]/g, '').length / letters.length) : 0.5;
+  const sentences = t.split(/[.!?]+\s|\n+/).map((s) => s.trim()).filter(Boolean);
+  const words = t.split(/\s+/).filter(Boolean);
+  const nw = Math.max(words.length, 1);
+  const starts = sentences.filter((s) => /^[A-Z]/.test(s)).length / Math.max(sentences.length, 1);
+  const lines = t.split('\n');
+  const c = (re) => (t.match(re) || []).length;
+  return [
+    lower, starts, Math.min(nw / Math.max(sentences.length, 1), 60) / 60,
+    c(/,/g) / nw, c(/\*\*/g) / nw, lines.filter((l) => /^#{1,6}\s/.test(l)).length / lines.length,
+    lines.filter((l) => /^\s*([-*]|\d+\.)\s/.test(l)).length / lines.length,
+    c(/=[)P(D]|:[)(P]|lol|haha/g) / nw, c(/\?/g) / nw, Math.log1p(t.length) / 10,
+    lines.length / nw, c(/\d/g) / Math.max(t.length, 1), c(/[()]/g) / nw, c(/\.\.\./g) / nw,
+    c(/\b\w+'(t|s|re|ve|ll|d|m)\b/gi) / nw, c(/—/g) / nw,
+  ];
+}
+
+// sparse feature vector: Map(index -> value), n-gram counts log-scaled, stats dense
+function featurize(text) {
+  const t = text.replace(/\r/g, '');
+  const f = new Map();
+  const s = ' ' + t + ' ';
+  for (let n = 1; n <= NGRAM_MAX; n++) {
+    for (let i = 0; i + n <= s.length; i++) {
+      const idx = h32(n + ':' + s.slice(i, i + n)) % DIM;
+      f.set(idx, (f.get(idx) || 0) + 1);
+    }
+  }
+  const norm = Math.sqrt(Math.max(1, t.length));
+  for (const [k, v] of f) f.set(k, Math.log1p(v) / norm * 4);
+  stats(t).forEach((v, i) => f.set(STAT_BASE + i, v));
+  return f;
+}
+
+// ---------------------------------------------------------------------------------------------
+// corpus: your turns vs the agent's, from claude code and codex transcripts on this machine
+
+// a session file can pass node's string limit (codex rollouts can exceed 512 MB), so read lines
+// from a buffer window instead of one readFileSync
+function* lines(p) {
+  const fd = fs.openSync(p, 'r'); const buf = Buffer.alloc(1 << 20); let rest = '';
+  try {
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null); if (n === 0) break;
+      rest += buf.toString('utf8', 0, n); let i;
+      while ((i = rest.indexOf('\n')) >= 0) { yield rest.slice(0, i); rest = rest.slice(i + 1); }
+    }
+    if (rest) yield rest;
+  } finally { fs.closeSync(fd); }
+}
+
+// text the harness injects into the user turn. it is not you, so it never trains as you.
+const INJECTED = [/<system-reminder>/, /^<command-name>/, /^<command-message>/, /^<local-command/, /^\[Request interrupted/, /^Caveat:/,
+  /^# AGENTS\.md/, /<environment_context>/, /^<user_instructions>/, /^<permissions/, /^This session is being continued/,
+  /^<task-notification>/, /hook (success|additional context)/i, /^\[SYSTEM NOTIFICATION/, /^<INSTRUCTIONS>/,
+  /^The following is the Codex agent history/, /^<turn_aborted>/, /^<user_shell_command>/, /^Stop hook feedback/,
+  /^\[Image[ #:]/, /^\[Pasted text/];
+
+// your own patterns for text a tool types into your prompt (one regex per line, # for comments)
+function ignoreList() {
+  const file = path.join(HOME, 'ignore');
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => new RegExp(l));
+}
+
+function corpus(since, min, max, write) {
+  const seen = new Set(); let n = { you: 0, agent: 0 }; const openings = new Map();
+  const drop = [...INJECTED, ...ignoreList()];
+  const keep = (t) => t.length >= min && t.length <= max && !drop.some((re) => re.test(t))
+    && !t.includes('```');   // pasted code and logs are not your prose
+  const emit = (role, text, source) => {
+    const t = (text || '').trim(); const key = role + ' ' + t;
+    if (!keep(t) || seen.has(key)) return;
+    seen.add(key); n[role]++; write(JSON.stringify({ role, text: t, source }) + '\n');
+    if (role === 'you') { const o = t.slice(0, 40).replace(/[0-9a-f]*\d[0-9a-f]*/gi, '#').slice(0, 20); openings.set(o, (openings.get(o) || 0) + 1); }
+  };
+  const walk = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith('.jsonl') ? [path.join(d, e.name)] : []); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
+  const fresh = (p) => fs.statSync(p).mtime.toISOString() >= since;
+
+  // claude code: ~/.claude/projects/<project>/<session>.jsonl. subagent transcripts are written
+  // by the parent agent, not by you, so anything under a subagents/ folder or marked sidechain is skipped.
+  for (const p of walk(path.join(os.homedir(), '.claude', 'projects'))) {
+    if (p.includes(`${path.sep}subagents${path.sep}`) || !fresh(p)) continue;
+    for (const line of lines(p)) {
+      if (!line) continue; let r; try { r = JSON.parse(line); } catch { continue; }
+      if (r.isSidechain || (r.timestamp && r.timestamp < since)) continue;
+      const c = r.message && r.message.content;
+      if (r.type === 'user' && typeof c === 'string') emit('you', c, 'claude');
+      else if (r.type === 'assistant' && Array.isArray(c)) for (const b of c) if (b.type === 'text') emit('agent', b.text, 'claude');
+    }
+  }
+
+  // codex: ~/.codex/sessions/**/rollout-*.jsonl. only interactive root sessions count: exec runs,
+  // spawned sub-agents and review threads carry prompts a program wrote, not you.
+  for (const p of walk(path.join(os.homedir(), '.codex', 'sessions'))) {
+    if (!fresh(p)) continue;
+    let interactive = null;
+    for (const line of lines(p)) {
+      if (!line) continue; let r; try { r = JSON.parse(line); } catch { continue; }
+      if (r.type === 'session_meta') {
+        const m = r.payload || {};
+        interactive = typeof m.source === 'string' && m.source !== 'exec' && !m.parent_thread_id;
+        if (!interactive) break;
+        continue;
+      }
+      if (interactive === false || (r.timestamp && r.timestamp < since)) continue;
+      if (r.type === 'event_msg' && r.payload && typeof r.payload.message === 'string') {
+        if (r.payload.type === 'user_message') emit('you', r.payload.message, 'codex');
+        if (r.payload.type === 'agent_message') emit('agent', r.payload.message, 'codex');
+      }
+    }
+  }
+  n.openings = [...openings].filter(([, c]) => c >= 10).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  return n;
+}
+
+// ---------------------------------------------------------------------------------------------
+// model
+
+// rows are {role: "you"|"agent", text}. {prompt, completion} pairs also load: prompt = agent,
+// completion = you (the shape of a "draft vs what i actually sent" pair).
+function readRows(files) {
+  const rows = [];
+  for (const file of files) {
+    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      const r = JSON.parse(line);
+      if (r.role && r.text && r.text.trim().length >= 20) rows.push({ y: r.role === 'you' ? 1 : 0, text: r.text });
+      if (r.prompt && r.prompt.trim().length >= 20) rows.push({ y: 0, text: r.prompt });
+      if (r.completion && r.completion.trim().length >= 20) rows.push({ y: 1, text: r.completion });
+    }
+  }
+  return rows;
+}
+
+const sigmoid = (z) => 1 / (1 + Math.exp(-z));
+function predict(w, b, f) { let z = b; for (const [k, v] of f) z += w[k] * v; return sigmoid(z); }
+
+function seeded(seed) { return () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32; }
+
+function train(rows, epochs, lr = 0.05, l2 = 1e-6) {
+  const w = new Float32Array(N_FEATURES); let b = 0;
+  const feats = rows.map((r) => featurize(r.text));
+  const order = rows.map((_, i) => i);
+  const rand = seeded(42);
+  for (let e = 0; e < epochs; e++) {
+    for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    let loss = 0;
+    for (const i of order) {
+      const f = feats[i]; const y = rows[i].y;
+      const p = predict(w, b, f); const g = p - y;
+      loss += -(y * Math.log(p + 1e-9) + (1 - y) * Math.log(1 - p + 1e-9));
+      for (const [k, v] of f) w[k] -= lr * (g * v + l2 * w[k]);
+      b -= lr * g;
+    }
+    process.stderr.write(`epoch ${e + 1}/${epochs} loss ${(loss / rows.length).toFixed(4)}\n`);
+  }
+  return { w, b };
+}
+
+function evaluate(rows, model) {
+  let tp = 0, fp = 0, tn = 0, fn = 0;
+  for (const r of rows) {
+    const yhat = predict(model.w, model.b, featurize(r.text)) >= 0.5 ? 1 : 0;
+    if (yhat && r.y) tp++; else if (yhat) fp++; else if (!r.y) tn++; else fn++;
+  }
+  const r4 = (x) => Number(x.toFixed(4));
+  return {
+    n: rows.length, you: tp + fn, agent: tn + fp, accuracy: r4((tp + tn) / Math.max(rows.length, 1)),
+    you_precision: r4(tp / Math.max(tp + fp, 1)), you_recall: r4(tp / Math.max(tp + fn, 1)),
+    agent_precision: r4(tn / Math.max(tn + fn, 1)), agent_recall: r4(tn / Math.max(tn + fp, 1)),
+  };
+}
+
+// model file: weights under |prune| dropped (the hashed space is mostly noise), surviving indices
+// delta-coded as varints, weights as int16 over one scale, gzipped, base64 in a small json.
+// a few megabytes of floats become ~50 kb. the shape stats are never pruned.
+function saveModel(file, m, prune = 0.05) {
+  let scale = 0; for (let i = 0; i < m.w.length; i++) if (Math.abs(m.w[i]) > scale) scale = Math.abs(m.w[i]);
+  const idx = []; for (let i = 0; i < m.w.length; i++) if (m.w[i] !== 0 && (Math.abs(m.w[i]) >= prune || i >= STAT_BASE)) idx.push(i);
+  const varints = []; let prev = 0;
+  for (const i of idx) { let d = i - prev; prev = i; do { let b = d & 0x7f; d >>>= 7; if (d) b |= 0x80; varints.push(b); } while (d); }
+  const buf = Buffer.alloc(varints.length + idx.length * 2); Buffer.from(varints).copy(buf, 0);
+  idx.forEach((i, k) => buf.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(m.w[i] / scale * 32767))), varints.length + k * 2));
+  const out = { version: 2, dim: DIM, ngram_max: NGRAM_MAX, stats: STATS, b: m.b, n: idx.length, scale, prune, w: zlib.gzipSync(buf, { level: 9 }).toString('base64') };
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, JSON.stringify(out) + '\n', { mode: 0o600 });
+}
+function loadModel(file) {
+  let m;
+  try { m = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    if (e.code === 'ENOENT') { process.stderr.write(`no model at ${file}. run: voice-score setup\n`); process.exit(2); }
+    throw e;
+  }
+  if (m.dim !== DIM || m.ngram_max !== NGRAM_MAX) throw new Error('model was built with different feature settings');
+  const w = new Float32Array(N_FEATURES);
+  const buf = zlib.gunzipSync(Buffer.from(m.w, 'base64'));
+  const idx = []; let pos = 0, prev = 0;
+  while (idx.length < m.n) { let d = 0, shift = 0, b; do { b = buf[pos++]; d |= (b & 0x7f) << shift; shift += 7; } while (b & 0x80); prev += d >>> 0; idx.push(prev); }
+  idx.forEach((i, k) => { w[i] = buf.readInt16LE(pos + k * 2) / 32767 * m.scale; });
+  return { w, b: m.b };
+}
+
+// ---------------------------------------------------------------------------------------------
+// commands
+
+const MODEL = () => arg('--model', path.join(HOME, 'model.json'));
+const CORPUS = path.join(HOME, 'corpus.jsonl');
+const readText = () => fs.readFileSync(positional[0] || 0, 'utf8').replace(/\r/g, '');
+const SHORT = 80;   // under this many characters the score is a coin toss either way
+
+function runCorpus() {
+  const out = arg('--out', CORPUS);
+  fs.mkdirSync(path.dirname(out), { recursive: true, mode: 0o700 });
+  const fd = fs.openSync(out, 'w', 0o600);
+  try {
+    const n = corpus(arg('--since', '2000-01-01'), Number(arg('--min', 15)), Number(arg('--max', 3000)), (s) => fs.writeSync(fd, s));
+    process.stderr.write(`wrote ${out}: ${n.you} of your turns, ${n.agent} agent turns\n`);
+    // tools that type into your prompt (hooks, bots, notifications) look exactly like you. the
+    // tell is repetition: a person rarely opens 10+ messages the same way. show them, let you decide.
+    if (n.openings.length) process.stderr.write(`\nyour most repeated openings. if any of these are a tool, not you, add a regex for it to\n${path.join(HOME, 'ignore')} and run setup again:\n` + n.openings.map(([o, c]) => `  ${String(c).padStart(5)}  ${JSON.stringify(o)}`).join('\n') + '\n\n');
+    return n;
+  } finally { fs.closeSync(fd); }
+}
+
+function runTrain(files) {
+  const out = arg('--out', path.join(HOME, 'model.json'));
+  const all = readRows(files.length ? files : [CORPUS]);
+  const you = all.filter((r) => r.y).length;
+  if (you < 200 || all.length - you < 200) process.stderr.write(`warning: only ${you} of yours and ${all.length - you} agent texts. under ~200 each the model is guessing.\n`);
+  // hold some rows out so the number you see is on text the model never trained on
+  const hold = Number(arg('--holdout', 0.1)); const rand = seeded(7);
+  const test = [], rows = [];
+  for (const r of all) (rand() < hold ? test : rows).push(r);
+  process.stderr.write(`training on ${rows.length} texts (${rows.filter((r) => r.y).length} yours, ${rows.filter((r) => !r.y).length} agent), holding out ${test.length}\n`);
+  const m = train(rows, Number(arg('--epochs', 6)));
+  saveModel(out, m, Number(arg('--prune', 0.05)));
+  process.stderr.write(`wrote ${out}\n`);
+  if (test.length) process.stdout.write(JSON.stringify({ holdout: evaluate(test, loadModel(out)) }, null, 1) + '\n');
+}
+
+if (cmd === 'setup') {
+  runCorpus();
+  runTrain([]);
+  process.stderr.write(`done. try: voice-score explain draft.md\n`);
+} else if (cmd === 'corpus') {
+  runCorpus();
+} else if (cmd === 'train') {
+  runTrain(positional);
+} else if (cmd === 'eval') {
+  process.stdout.write(JSON.stringify(evaluate(readRows(positional), loadModel(MODEL())), null, 1) + '\n');
+} else if (cmd === 'score') {
+  const model = loadModel(MODEL());
+  const many = arg('--json');
+  const texts = many ? JSON.parse(fs.readFileSync(many, 'utf8')) : [readText()];
+  const out = texts.map((t) => { const p = predict(model.w, model.b, featurize(t)); return { p_you: Number(p.toFixed(4)), verdict: p >= 0.5 ? 'you' : 'agent', ...(t.trim().length < SHORT ? { note: 'short text, low confidence' } : {}) }; });
+  process.stdout.write(JSON.stringify(many ? out : out[0]) + '\n');
+} else if (cmd === 'explain') {
+  // WHAT pushed the score: per-feature contribution w*x, mapped back onto the text. the n-grams
+  // are hashed, so re-derive them from the text and look up each one's weight. a bare score helps
+  // nobody fix anything; the pushes are the fix list.
+  const model = loadModel(MODEL());
+  const text = readText();
+  const f = featurize(text); const p = predict(model.w, model.b, f);
+  // spread each n-gram occurrence's share of its feature's push over the characters it covers,
+  // then sum per word, so the report names words and punctuation a writer can act on
+  const s = ' ' + text + ' '; const perChar = new Float64Array(s.length);
+  const counts = new Map();
+  for (let n = 1; n <= NGRAM_MAX; n++) for (let i = 0; i + n <= s.length; i++) { const idx = h32(n + ':' + s.slice(i, i + n)) % DIM; counts.set(idx, (counts.get(idx) || 0) + 1); }
+  for (let n = 1; n <= NGRAM_MAX; n++) for (let i = 0; i + n <= s.length; i++) {
+    const idx = h32(n + ':' + s.slice(i, i + n)) % DIM; const share = model.w[idx] * (f.get(idx) || 0) / (counts.get(idx) || 1) / n;
+    for (let j = i; j < i + n; j++) perChar[j] += share;
+  }
+  const words = new Map();
+  for (const m of s.matchAll(/\S+/g)) { let v = 0; for (let j = m.index; j < m.index + m[0].length; j++) v += perChar[j]; const k = m[0].toLowerCase(); words.set(k, (words.get(k) || 0) + v); }
+  const top = (sign) => [...words].filter(([, v]) => sign * v > 0).sort((a, b) => sign * (b[1] - a[1])).slice(0, 12).map(([w, v]) => ({ word: w, push: Number(v.toFixed(3)) }));
+  const st = stats(text).map((v, i) => ({ stat: STATS[i], value: Number(v.toFixed(3)), push: Number((model.w[STAT_BASE + i] * v).toFixed(3)) })).sort((a, b) => a.push - b.push);
+  process.stdout.write(JSON.stringify({ p_you: Number(p.toFixed(4)), verdict: p >= 0.5 ? 'you' : 'agent', ...(text.trim().length < SHORT ? { note: 'short text, low confidence' } : {}), toward_agent: top(-1), toward_you: top(1), shape: st }, null, 1) + '\n');
+} else {
+  process.stderr.write(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 21).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
+  process.exit(cmd ? 2 : 0);
+}

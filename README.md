@@ -1,0 +1,74 @@
+# voice-score
+
+does this read like you wrote it, or like an ai did?
+
+if you work with coding agents all day, you already have a huge pile of your own writing on disk: every message you typed to claude code or codex, sitting right next to everything the agent wrote back. that's a labeled dataset. voice-score turns it into a small local model that tells you whether a draft sounds like you, and more usefully, *which words and habits* make it sound like an agent.
+
+no gpu, no api, no network. it's a 1990s-style authorship classifier (character n-grams plus a few shape stats, logistic regression). it trains in seconds and scores instantly. your data and your model never leave your machine.
+
+## quick start
+
+needs node 18+.
+
+```sh
+npx @royashbrook/voice-score setup          # build your corpus + train your model
+npx @royashbrook/voice-score explain draft.md
+```
+
+`explain` gives you a score and the fix list:
+
+```json
+{
+ "p_you": 0.44,
+ "verdict": "agent",
+ "toward_agent": [{ "word": "additionally,", "push": -0.31 }, { "word": "**key", "push": -0.22 }],
+ "toward_you": [{ "word": "so", "push": 0.12 }],
+ "shape": [{ "stat": "bold_rate", "value": 0.04, "push": -0.4 }]
+}
+```
+
+fix what it names, score again. i took a blog post from 0.44 to 0.72 on my own model in one pass, mostly by dropping bold and splitting long sentences.
+
+## what setup does
+
+1. **corpus**: reads `~/.claude/projects` and `~/.codex/sessions`. what you typed is labeled `you`, what the agent wrote is labeled `agent`. it skips anything a program wrote into your prompt: sub-agent and helper prompts, codex `exec` runs, harness reminders, slash commands, and messages with pasted code.
+2. **train**: fits the model and prints accuracy on 10% of your text it held back.
+
+it all goes in `~/.voice-score` (or `$VOICE_SCORE_HOME`), readable only by you.
+
+## the one thing to check
+
+tools that type into your prompt look exactly like you. a notification bot, a hook, a scheduler. `corpus` prints your most repeated openings, because a person rarely starts ten messages the same way. if one of them is a tool, add a regex to `~/.voice-score/ignore` (one per line) and run `setup` again.
+
+on my machine that was about half of "my" messages the first time. worth the 30 seconds.
+
+## commands
+
+| command | what it does |
+|---|---|
+| `setup [--since 2026-01-01]` | corpus + train |
+| `corpus [--since D] [--min 15] [--max 3000]` | extract your turns and the agent's |
+| `train [files...] [--holdout 0.1] [--epochs 6]` | train on the corpus (or any `{role, text}` jsonl) |
+| `score [file]` | `{"p_you", "verdict"}` for a file or stdin |
+| `explain [file]` | the score, plus the words and shape stats that pushed it |
+| `eval <file>` | accuracy on a labeled jsonl |
+| `voice-mech [file] [--lowercase yes]` | free, deterministic cleanup: em-dashes, bold, semicolons, "Certainly!", "however" and friends |
+| `voice-fix [file] [--style notes.md]` | explain, have a model rewrite against the fix list, rescore, up to 3 rounds. throws out any round that drops a number or a name |
+
+`voice-fix` uses `claude -p` by default. `--rewriter "<cmd>"` swaps in anything that reads a prompt on stdin and prints text.
+
+## honest limits
+
+- **under ~80 characters the score is a coin toss.** it says so.
+- **it scores shape, not truth.** a draft can sound exactly like you and be wrong.
+- **it only knows the registers you gave it.** trained on chat, it will be less sure about a blog post or an email. treat the number as a guide, not a gate.
+- **if your agents already write like you** (custom voice instructions), the agent side of your corpus is an imitation of you. that makes the model sharper at catching near-misses, and less sure about plain assistant prose.
+- **your model is a fingerprint of how you write.** it's weights, not text, but don't publish it.
+
+## as an agent skill
+
+`SKILL.md` makes this a skill for claude code or codex. the agent runs `explain` on its own drafts before you see them, fixes the pushes, and tells you the score.
+
+## license
+
+MIT
