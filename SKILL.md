@@ -1,6 +1,8 @@
 ---
 name: voice-score
 description: Score whether a draft reads like the user wrote it or like an AI assistant, and get the specific words and habits to fix. Use before handing the user any text they will send or sign as their own (email, post, message, PR description), or when they ask whether something "sounds like me".
+metadata:
+  version: 0.1.0
 ---
 
 # voice-score

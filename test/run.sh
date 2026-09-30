@@ -50,7 +50,7 @@ codex child '{"subagent":{"thread_spawn":{}}}' 'p1' "spawned worker instructions
 printf '^\\[bot\\]\n' > "$VOICE_SCORE_HOME/ignore"
 node "$here/bin/voice-score" corpus 2>/dev/null
 c="$VOICE_SCORE_HOME/corpus.jsonl"
-[ "$(stat -f %Lp "$c" 2>/dev/null || stat -c %a "$c")" = 600 ] || fail "corpus is not private (600)"
+[ "$(stat -c %a "$c" 2>/dev/null || stat -f %Lp "$c")" = 600 ] || fail "corpus is not private (600)"
 jq -e 'select(.role=="you" and (.text|test("injected|parent agent|subagent|notification|automated|spawned|expanded|headless|scheduled|```")))' "$c" >/dev/null && fail "machine-written text got into your turns"
 jq -e 'select(.role=="you" and .text=="can we rename the thing to something shorter? café 😀 naïve")' "$c" >/dev/null || fail "the response_item codex turn is missing or mangled"
 jq -e 'select(.role=="you" and .text=="straddle é marks the spot for the chunk test")' "$c" >/dev/null || fail "a character split across read chunks got mangled"

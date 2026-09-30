@@ -1,0 +1,77 @@
+name: release
+
+# publishes @royashbrook/voice-score on every push to main.
+#
+# the version is derived, not stored: major.minor from the latest git tag, the patch is the
+# number of commits since it, so v0.1 plus 4 commits publishes as 0.1.4. a minor release is
+# just `git tag v0.2`. package.json and SKILL.md carry the tag-level base in the repo, and the
+# computed value is stamped into the published artifact only, so ci never commits back.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# trusted publishing (oidc): github mints a short-lived token per run and npm checks it against
+# the publisher configured on the package. no NPM_TOKEN stored anywhere.
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      # full history + tags, the version is the tag plus the commit count
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      # trusted publishing needs npm >= 11.5.1 and the runner ships older
+      - run: npm install -g npm@latest
+
+      - name: derive the version
+        id: v
+        run: |
+          TAG="$(git describe --tags --abbrev=0)"
+          VERSION="${TAG#v}.$(git rev-list "${TAG}..HEAD" --count)"
+          echo "tag=$TAG version=$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: stamp it into the artifact
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("fs"), v = process.env.VERSION;
+            const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            p.version = v;
+            fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
+            const s = fs.readFileSync("SKILL.md", "utf8");
+            if (!/^  version:\s*\S+\s*$/m.test(s)) { console.error("SKILL.md has no metadata version: line to stamp"); process.exit(1); }
+            fs.writeFileSync("SKILL.md", s.replace(/^  version:\s*\S+\s*$/m, "  version: " + v));
+          '
+
+      - run: npm test
+
+      # npm versions are immutable, so a re-run of the same commit skips instead of failing
+      - name: already published?
+        id: pub
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          if npm view "@royashbrook/voice-score@$VERSION" version >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.pub.outputs.skip == 'false'
+        run: npm publish --access public
