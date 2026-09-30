@@ -9,7 +9,7 @@
 // usage:
 //   voice-score setup [--since 2026-01-01]          # corpus + train in one go (start here)
 //   voice-score corpus [--since D] [--min 15] [--max 3000] [--out f]   # extract your turns
-//   voice-score train [corpus.jsonl ...] [--out model.json] [--epochs 6] [--holdout 0.1]
+//   voice-score train [corpus.jsonl ...] [--out model.json] [--epochs 6] [--holdout 0.1] [--prune 0.05] [--force yes]
 //   voice-score eval <corpus.jsonl> [--model m]      # accuracy on a labeled file
 //   voice-score score [file] [--model m]             # one text (file or stdin): {"p_you","verdict"}
 //   voice-score score --json <texts.json>            # a json array of strings
@@ -32,7 +32,12 @@ const STATS = ['lower_ratio', 'upper_start_ratio', 'avg_sentence_len', 'comma_ra
   'digit_rate', 'paren_rate', 'ellipsis_rate', 'contraction_rate', 'em_dash_rate'];
 const N_FEATURES = DIM + STATS.length;
 
-const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
+const arg = (n, d) => {
+  const i = process.argv.indexOf(n); if (i < 0) return d;
+  const v = process.argv[i + 1];
+  if (v === undefined || v.startsWith('--')) { process.stderr.write(`${n} needs a value\n`); process.exit(2); }
+  return v;
+};
 const cmd = process.argv[2];
 // every flag takes a value, so a positional is anything that is not a flag or a flag's value
 const positional = process.argv.slice(3).filter((a, i, all) => !a.startsWith('--') && !(all[i - 1] || '').startsWith('--'));
@@ -84,15 +89,17 @@ function featurize(text) {
 
 // a session file can pass node's string limit (codex rollouts can exceed 512 MB), so read lines
 // from a buffer window instead of one readFileSync
+// the decoder holds a character split across two chunks instead of mangling it
 function* lines(p) {
   const fd = fs.openSync(p, 'r'); const buf = Buffer.alloc(1 << 20); let rest = '';
+  const dec = new (require('node:string_decoder').StringDecoder)('utf8');
   try {
     for (;;) {
       const n = fs.readSync(fd, buf, 0, buf.length, null); if (n === 0) break;
-      rest += buf.toString('utf8', 0, n); let i;
+      rest += dec.write(buf.subarray(0, n)); let i;
       while ((i = rest.indexOf('\n')) >= 0) { yield rest.slice(0, i); rest = rest.slice(i + 1); }
     }
-    if (rest) yield rest;
+    rest += dec.end(); if (rest) yield rest;
   } finally { fs.closeSync(fd); }
 }
 
@@ -101,7 +108,8 @@ const INJECTED = [/<system-reminder>/, /^<command-name>/, /^<command-message>/, 
   /^# AGENTS\.md/, /<environment_context>/, /^<user_instructions>/, /^<permissions/, /^This session is being continued/,
   /^<task-notification>/, /hook (success|additional context)/i, /^\[SYSTEM NOTIFICATION/, /^<INSTRUCTIONS>/,
   /^The following is the Codex agent history/, /^<turn_aborted>/, /^<user_shell_command>/, /^Stop hook feedback/,
-  /^\[Image[ #:]/, /^\[Pasted text/];
+  /^\[Image[ #:]/, /^\[Pasted text/, /^<bash-(input|stdout|stderr)>/, /<codex_internal_context>/, /<in-app-browser-context/,
+  /<recommended_plugins>/, /<send_user_message_question_reply>/, /<external_codex_apps_open_page>/, /^<image/];
 
 // your own patterns for text a tool types into your prompt (one regex per line, # for comments)
 function ignoreList() {
@@ -130,7 +138,10 @@ function corpus(since, min, max, write) {
     if (p.includes(`${path.sep}subagents${path.sep}`) || !fresh(p)) continue;
     for (const line of lines(p)) {
       if (!line) continue; let r; try { r = JSON.parse(line); } catch { continue; }
-      if (r.isSidechain || (r.timestamp && r.timestamp < since)) continue;
+      if (r.timestamp && r.timestamp < since) continue;
+      // turns the record itself marks as not typed by a person: helpers, slash-command and hook
+      // expansions, compaction summaries, headless `claude -p` runs (voice-fix's own rewrites), scheduled prompts
+      if (r.isSidechain || r.isMeta || r.isCompactSummary || r.entrypoint === 'sdk-cli' || r.promptSource === 'system' || (r.turnOrigin && r.turnOrigin !== 'human')) continue;
       const c = r.message && r.message.content;
       if (r.type === 'user' && typeof c === 'string') emit('you', c, 'claude');
       else if (r.type === 'assistant' && Array.isArray(c)) for (const b of c) if (b.type === 'text') emit('agent', b.text, 'claude');
@@ -151,9 +162,17 @@ function corpus(since, min, max, write) {
         continue;
       }
       if (interactive === false || (r.timestamp && r.timestamp < since)) continue;
-      if (r.type === 'event_msg' && r.payload && typeof r.payload.message === 'string') {
-        if (r.payload.type === 'user_message') emit('you', r.payload.message, 'codex');
-        if (r.payload.type === 'agent_message') emit('agent', r.payload.message, 'codex');
+      const q = r.payload || {};
+      if (r.type === 'event_msg' && typeof q.message === 'string') {
+        if (q.type === 'user_message') emit('you', q.message, 'codex');
+        if (q.type === 'agent_message') emit('agent', q.message, 'codex');
+      } else if (r.type === 'response_item' && q.type === 'message') {
+        // most rollouts only record the turn here, next to the context codex injects into the same
+        // role. the INJECTED list sorts those out, and the seen-set drops the event_msg duplicates.
+        for (const b of q.content || []) {
+          if (q.role === 'user' && b.type === 'input_text') emit('you', b.text, 'codex');
+          if (q.role === 'assistant' && b.type === 'output_text') emit('agent', b.text, 'codex');
+        }
       }
     }
   }
@@ -259,22 +278,25 @@ const SHORT = 80;   // under this many characters the score is a coin toss eithe
 function runCorpus() {
   const out = arg('--out', CORPUS);
   fs.mkdirSync(path.dirname(out), { recursive: true, mode: 0o700 });
-  const fd = fs.openSync(out, 'w', 0o600);
+  const tmp = out + '.tmp'; const fd = fs.openSync(tmp, 'w', 0o600); let n;
   try {
-    const n = corpus(arg('--since', '2000-01-01'), Number(arg('--min', 15)), Number(arg('--max', 3000)), (s) => fs.writeSync(fd, s));
-    process.stderr.write(`wrote ${out}: ${n.you} of your turns, ${n.agent} agent turns\n`);
-    // tools that type into your prompt (hooks, bots, notifications) look exactly like you. the
-    // tell is repetition: a person rarely opens 10+ messages the same way. show them, let you decide.
-    if (n.openings.length) process.stderr.write(`\nyour most repeated openings. if any of these are a tool, not you, add a regex for it to\n${path.join(HOME, 'ignore')} and run setup again:\n` + n.openings.map(([o, c]) => `  ${String(c).padStart(5)}  ${JSON.stringify(o)}`).join('\n') + '\n\n');
-    return n;
+    n = corpus(arg('--since', '2000-01-01'), Number(arg('--min', 15)), Number(arg('--max', 3000)), (s) => fs.writeSync(fd, s));
   } finally { fs.closeSync(fd); }
+  fs.renameSync(tmp, out);   // a walk that throws leaves the old corpus, not half a new one
+  process.stderr.write(`wrote ${out}: ${n.you} of your turns, ${n.agent} agent turns\n`);
+  // tools that type into your prompt (hooks, bots, notifications) look exactly like you. the
+  // tell is repetition: a person rarely opens 10+ messages the same way. show them, let you decide.
+  if (n.openings.length) process.stderr.write(`\nyour most repeated openings. if any of these are a tool, not you, add a regex for it to\n${path.join(HOME, 'ignore')} and run setup again:\n` + n.openings.map(([o, c]) => `  ${String(c).padStart(5)}  ${JSON.stringify(o)}`).join('\n') + '\n\n');
 }
 
 function runTrain(files) {
   const out = arg('--out', path.join(HOME, 'model.json'));
   const all = readRows(files.length ? files : [CORPUS]);
   const you = all.filter((r) => r.y).length;
-  if (you < 200 || all.length - you < 200) process.stderr.write(`warning: only ${you} of yours and ${all.length - you} agent texts. under ~200 each the model is guessing.\n`);
+  if ((you < 200 || all.length - you < 200) && arg('--force', 'no') !== 'yes') {
+    process.stderr.write(`only ${you} of yours and ${all.length - you} agent texts. under ~200 each the model is guessing, so no model was written. (--force yes to train anyway)\n`);
+    process.exit(2);
+  }
   // hold some rows out so the number you see is on text the model never trained on
   const hold = Number(arg('--holdout', 0.1)); const rand = seeded(7);
   const test = [], rows = [];
@@ -300,6 +322,7 @@ if (cmd === 'setup') {
   const model = loadModel(MODEL());
   const many = arg('--json');
   const texts = many ? JSON.parse(fs.readFileSync(many, 'utf8')) : [readText()];
+  if (!Array.isArray(texts)) { process.stderr.write('--json wants a json array of strings\n'); process.exit(2); }
   const out = texts.map((t) => { const p = predict(model.w, model.b, featurize(t)); return { p_you: Number(p.toFixed(4)), verdict: p >= 0.5 ? 'you' : 'agent', ...(t.trim().length < SHORT ? { note: 'short text, low confidence' } : {}) }; });
   process.stdout.write(JSON.stringify(many ? out : out[0]) + '\n');
 } else if (cmd === 'explain') {

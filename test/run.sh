@@ -22,14 +22,26 @@ done
   jq -cn '{type:"user",isSidechain:true,message:{content:"a prompt the parent agent wrote for a helper"}}'
   jq -cn '{type:"user",message:{content:"[bot] a notification some tool typed into my prompt"}}'
   jq -cn '{type:"user",message:{content:"here is a log i pasted\n```\nerror at line 3\n```"}}'
+  jq -cn '{type:"user",isMeta:true,message:{content:"a slash command expanded by the harness"}}'
+  jq -cn '{type:"user",entrypoint:"sdk-cli",message:{content:"a headless claude -p rewrite prompt"}}'
+  jq -cn '{type:"user",turnOrigin:"scheduled",message:{content:"a scheduled task fired this prompt"}}'
 } > "$HOME/.claude/projects/p1/s1.jsonl"
 jq -cn '{type:"user",message:{content:"subagent transcript prompt written by an agent"}}' > "$HOME/.claude/projects/p1/s1/subagents/a.jsonl"
+# a 2-byte character straddling the reader's 1 MiB chunk boundary must come through whole
+node -e 'const pre = "{\"type\":\"user\",\"message\":{\"content\":\"straddle ";
+  const pad = (1 << 20) - 1 - Buffer.byteLength(pre) - 1;
+  process.stdout.write(" ".repeat(pad) + "\n" + pre + "é marks the spot for the chunk test\"}}\n")' > "$HOME/.claude/projects/p1/utf.jsonl"
 
 codex() { # file source parent message
   { jq -cn --argjson src "$2" --arg par "$3" '{type:"session_meta",payload:({source:$src} + (if $par=="" then {} else {parent_thread_id:$par} end))}'
     jq -cn --arg m "$4" '{type:"event_msg",payload:{type:"user_message",message:$m}}'; } > "$HOME/.codex/sessions/2026/09/01/$1.jsonl"
 }
 codex root '"cli"' '' "hey can you look at the feed job, it broke again last night"
+# most rollouts only have the response_item form, next to context codex injects into the user role
+{ jq -cn '{type:"session_meta",payload:{source:"vscode"}}'
+  jq -cn '{type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:"<environment_context>cwd and shell, injected</environment_context>"}]}}'
+  jq -cn '{type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:"can we rename the thing to something shorter? café 😀 naïve"}]}}'
+} > "$HOME/.codex/sessions/2026/09/01/items.jsonl"
 codex exec '"exec"' '' "automated prompt from a script run"
 codex child '{"subagent":{"thread_spawn":{}}}' 'p1' "spawned worker instructions"
 
@@ -37,15 +49,21 @@ printf '^\\[bot\\]\n' > "$VOICE_SCORE_HOME/ignore"
 node "$here/bin/voice-score" corpus 2>/dev/null
 c="$VOICE_SCORE_HOME/corpus.jsonl"
 [ "$(stat -f %Lp "$c" 2>/dev/null || stat -c %a "$c")" = 600 ] || fail "corpus is not private (600)"
-jq -e 'select(.role=="you" and (.text|test("injected|parent agent|subagent|notification|automated|spawned|```")))' "$c" >/dev/null && fail "machine-written text got into your turns"
+jq -e 'select(.role=="you" and (.text|test("injected|parent agent|subagent|notification|automated|spawned|expanded|headless|scheduled|```")))' "$c" >/dev/null && fail "machine-written text got into your turns"
+jq -e 'select(.role=="you" and .text=="can we rename the thing to something shorter? café 😀 naïve")' "$c" >/dev/null || fail "the response_item codex turn is missing or mangled"
+jq -e 'select(.role=="you" and .text=="straddle é marks the spot for the chunk test")' "$c" >/dev/null || fail "a character split across read chunks got mangled"
 jq -e 'select(.role=="you" and .source=="codex" and (.text|test("feed job")))' "$c" >/dev/null || fail "the interactive codex turn is missing"
-[ "$(jq -s '[.[]|select(.role=="you")]|length' "$c")" = 301 ] || fail "expected 301 of your turns"
+[ "$(jq -s '[.[]|select(.role=="you")]|length' "$c")" = 303 ] || fail "expected 303 of your turns"
 [ "$(jq -s '[.[]|select(.role=="agent")]|length' "$c")" = 300 ] || fail "expected 300 agent turns"
 
+head -20 "$c" > "$tmp/tiny.jsonl"
+node "$here/bin/voice-score" train "$tmp/tiny.jsonl" --out "$tmp/tiny-model.json" >/dev/null 2>&1 && fail "trained a model on 20 rows"
+[ -e "$tmp/tiny-model.json" ] && fail "a refused train still wrote a model"
 node "$here/bin/voice-score" train --holdout 0.2 >/dev/null 2>&1
 p=$(echo "so yeah it broke again lol, i mean whatever, lets just ship it and see" | node "$here/bin/voice-score" score | jq .p_you)
 a=$(echo "Certainly! Here is a comprehensive summary of the changes I made to the authentication module." | node "$here/bin/voice-score" score | jq .p_you)
 awk -v p="$p" -v a="$a" 'BEGIN{exit !(p > 0.5 && a < 0.5)}' || fail "scores wrong way round: you=$p agent=$a"
 echo "Certainly! Here is a comprehensive summary." | node "$here/bin/voice-score" explain | jq -e '.toward_agent|length > 0' >/dev/null || fail "explain names no pushes"
 [ "$(echo 'However, it works; ok — done.' | node "$here/bin/voice-mech")" = "But it works. Ok, done." ] || fail "voice-mech output changed"
+[ "$(printf 'use `a; b` for 2019–2021\nship it and let me know if it breaks' | node "$here/bin/voice-mech")" = "$(printf 'use `a; b` for 2019–2021\nship it and let me know if it breaks')" ] || fail "voice-mech touched code, a range, or a mid-line phrase"
 echo "ok: corpus filters, train, score, explain, mech"

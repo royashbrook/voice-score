@@ -4,16 +4,19 @@ does this read like you wrote it, or like an ai did?
 
 if you work with coding agents all day, you already have a huge pile of your own writing on disk: every message you typed to claude code or codex, sitting right next to everything the agent wrote back. that's a labeled dataset. voice-score turns it into a small local model that tells you whether a draft sounds like you, and more usefully, *which words and habits* make it sound like an agent.
 
-no gpu, no api, no network. it's a 1990s-style authorship classifier (character n-grams plus a few shape stats, logistic regression). it trains in seconds and scores instantly. your data and your model never leave your machine.
+no gpu, no api, no network (the optional `voice-fix` is the one exception, see below). it's a 1990s-style authorship classifier (character n-grams plus a few shape stats, logistic regression). it trains in seconds and scores instantly. your data and your model never leave your machine.
 
 ## quick start
 
 needs node 18+.
 
 ```sh
-npx @royashbrook/voice-score setup          # build your corpus + train your model
-npx @royashbrook/voice-score explain draft.md
+npm i -g @royashbrook/voice-score   # puts voice-score, voice-mech and voice-fix on your path
+voice-score setup                   # build your corpus + train your model
+voice-score explain draft.md
 ```
+
+or without installing: `npx @royashbrook/voice-score setup`, and `npx -p @royashbrook/voice-score voice-mech` for the other two.
 
 `explain` gives you a score and the fix list:
 
@@ -34,7 +37,7 @@ fix what it names, score again. i took a blog post from 0.44 to 0.72 on my own m
 1. **corpus**: reads `~/.claude/projects` and `~/.codex/sessions`. what you typed is labeled `you`, what the agent wrote is labeled `agent`. it skips anything a program wrote into your prompt: sub-agent and helper prompts, codex `exec` runs, harness reminders, slash commands, and messages with pasted code.
 2. **train**: fits the model and prints accuracy on 10% of your text it held back.
 
-it all goes in `~/.voice-score` (or `$VOICE_SCORE_HOME`), readable only by you.
+it all goes in `~/.voice-score` (or `$VOICE_SCORE_HOME`), readable only by you on mac and linux. on windows it gets your normal user folder permissions. with fewer than ~200 messages on either side it refuses to train, because the model would be guessing (`--force yes` if you want it anyway).
 
 ## the one thing to check
 
@@ -55,7 +58,7 @@ on my machine that was about half of "my" messages the first time. worth the 30 
 | `voice-mech [file] [--lowercase yes]` | free, deterministic cleanup: em-dashes, bold, semicolons, "Certainly!", "however" and friends |
 | `voice-fix [file] [--style notes.md]` | explain, have a model rewrite against the fix list, rescore, up to 3 rounds. throws out any round that drops a number or a name |
 
-`voice-fix` uses `claude -p` by default. `--rewriter "<cmd>"` swaps in anything that reads a prompt on stdin and prints text.
+`voice-fix` uses `claude -p` by default, which means **the draft (and your `--style` notes) go to anthropic** like any other claude code prompt. everything else in this tool stays local. `--rewriter "<cmd>"` swaps in any shell command that reads a prompt on stdin and prints text, a local model included.
 
 ## honest limits
 
@@ -67,7 +70,7 @@ on my machine that was about half of "my" messages the first time. worth the 30 
 
 ## as an agent skill
 
-`SKILL.md` makes this a skill for claude code or codex. the agent runs `explain` on its own drafts before you see them, fixes the pushes, and tells you the score.
+`SKILL.md` makes this a skill for claude code or codex. install it globally first (`npm i -g @royashbrook/voice-score`), then the agent runs `explain` on its own drafts before you see them, fixes the pushes, and tells you the score.
 
 ## license
 
