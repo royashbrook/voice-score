@@ -42,6 +42,8 @@ codex root '"cli"' '' "hey can you look at the feed job, it broke again last nig
   jq -cn '{type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:"<environment_context>cwd and shell, injected</environment_context>"}]}}'
   jq -cn '{type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:"can we rename the thing to something shorter? café 😀 naïve"}]}}'
 } > "$HOME/.codex/sessions/2026/09/01/items.jsonl"
+codex attach '"cli"' '' "$(printf '\n# Files mentioned by the user:\n\n## notes.md: /tmp/notes.md\n\n## My request for Codex:\nwhy does this file keep growing, is it the job')"
+codex attach2 '"cli"' '' "$(printf '# Files mentioned by the user:\n\n## other.md: /tmp/other.md injected list only')"
 codex exec '"exec"' '' "automated prompt from a script run"
 codex child '{"subagent":{"thread_spawn":{}}}' 'p1' "spawned worker instructions"
 
@@ -53,7 +55,8 @@ jq -e 'select(.role=="you" and (.text|test("injected|parent agent|subagent|notif
 jq -e 'select(.role=="you" and .text=="can we rename the thing to something shorter? café 😀 naïve")' "$c" >/dev/null || fail "the response_item codex turn is missing or mangled"
 jq -e 'select(.role=="you" and .text=="straddle é marks the spot for the chunk test")' "$c" >/dev/null || fail "a character split across read chunks got mangled"
 jq -e 'select(.role=="you" and .source=="codex" and (.text|test("feed job")))' "$c" >/dev/null || fail "the interactive codex turn is missing"
-[ "$(jq -s '[.[]|select(.role=="you")]|length' "$c")" = 303 ] || fail "expected 303 of your turns"
+jq -e 'select(.role=="you" and .text=="why does this file keep growing, is it the job")' "$c" >/dev/null || fail "an attached-file codex turn kept its file list or lost the request"
+[ "$(jq -s '[.[]|select(.role=="you")]|length' "$c")" = 304 ] || fail "expected 304 of your turns"
 [ "$(jq -s '[.[]|select(.role=="agent")]|length' "$c")" = 300 ] || fail "expected 300 agent turns"
 
 head -20 "$c" > "$tmp/tiny.jsonl"

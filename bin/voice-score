@@ -150,6 +150,10 @@ function corpus(since, min, max, write) {
 
   // codex: ~/.codex/sessions/**/rollout-*.jsonl. only interactive root sessions count: exec runs,
   // spawned sub-agents and review threads carry prompts a program wrote, not you.
+  // a turn with attached files arrives as a file list, then "## My request for Codex:" and what you
+  // typed. keep only what you typed, and nothing if the heading is missing.
+  const ask = (t) => typeof t !== 'string' || !t.trimStart().startsWith('# Files mentioned by the user:') ? t
+    : (t.split(/^## My request(?: for Codex)?:[ \t]*$/m)[1] || '');
   for (const p of walk(path.join(os.homedir(), '.codex', 'sessions'))) {
     if (!fresh(p)) continue;
     let interactive = null;
@@ -164,13 +168,13 @@ function corpus(since, min, max, write) {
       if (interactive === false || (r.timestamp && r.timestamp < since)) continue;
       const q = r.payload || {};
       if (r.type === 'event_msg' && typeof q.message === 'string') {
-        if (q.type === 'user_message') emit('you', q.message, 'codex');
+        if (q.type === 'user_message') emit('you', ask(q.message), 'codex');
         if (q.type === 'agent_message') emit('agent', q.message, 'codex');
       } else if (r.type === 'response_item' && q.type === 'message') {
         // most rollouts only record the turn here, next to the context codex injects into the same
         // role. the INJECTED list sorts those out, and the seen-set drops the event_msg duplicates.
         for (const b of q.content || []) {
-          if (q.role === 'user' && b.type === 'input_text') emit('you', b.text, 'codex');
+          if (q.role === 'user' && b.type === 'input_text') emit('you', ask(b.text), 'codex');
           if (q.role === 'assistant' && b.type === 'output_text') emit('agent', b.text, 'codex');
         }
       }

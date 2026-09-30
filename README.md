@@ -30,7 +30,7 @@ or without installing: `npx @royashbrook/voice-score setup`, and `npx -p @royash
 }
 ```
 
-fix what it names, score again. i took a blog post from 0.44 to 0.72 on my own model in one pass, mostly by dropping bold and splitting long sentences.
+fix what it names, score again. one pass on a blog post of mine took it from 0.69 to 0.89 on my own model, mostly by dropping bold and splitting long sentences. (the example above is made up for the shape.)
 
 ## what setup does
 
