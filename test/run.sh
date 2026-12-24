@@ -86,6 +86,7 @@ same '— Einstein'                                                    # a dash 
 same 'Feel free to run `npm test` to verify.'                         # a closing line that holds code is kept, code and all
 same 'done.\nLet me know if you see `a; b` break'
 [ "$(mech 'ship it.\nFeel free to reach out.')" = "ship it." ] || fail "voice-mech kept a stock closer"
+[ "$(mech 'a\r\n\r\n```\r\nb\r\n```\r\n' | od -c | grep -c '\\r')" = 0 ] || fail "voice-mech output still has a CR in it"
 [ "$(mech 'Certainly! Here it is.')" = "Here it is." ] || fail "voice-mech kept a stock opener"
 [ "$(mech 'Of course, here it is.')" = "here it is." ] || fail "voice-mech left a comma behind a stock opener"
 

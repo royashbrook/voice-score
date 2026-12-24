@@ -2,7 +2,8 @@
 // voice-mech: the fixes that need no model. deterministic edits for the common assistant tells:
 // em-dashes, a space before a comma, bold, semicolons, stock openers and closers, and a fixed map of
 // formal connectors. no word is replaced unless it is in the map below, and code (fenced blocks
-// and `inline spans`) is left exactly as it was. indented code blocks are not detected.
+// and `inline spans`) is left exactly as it was, but for one thing: windows line endings (CRLF)
+// come out as LF everywhere, code included. indented code blocks are not detected.
 // the edits are fixed patterns and do not read for meaning, so a few can change the sense: a
 // mid-sentence ", however," becomes ", but", and the semicolons of a list become full stops.
 // read the result.

@@ -57,7 +57,7 @@ on my machine that was about half of "my" messages the first time. worth the 30 
 | `score [file]` | `{"p_you", "verdict"}` for a file or stdin |
 | `explain [file]` | the score, plus the words and shape stats that pushed it |
 | `eval <file>` | accuracy on a labeled jsonl |
-| `voice-mech [file] [--lowercase yes]` | free, deterministic cleanup: em-dashes, bold, semicolons, "Certainly!", "however" and friends. fixed patterns that do not read for meaning, so read what it changed |
+| `voice-mech [file] [--lowercase yes]` | free, deterministic cleanup: em-dashes, bold, semicolons, "Certainly!", "however" and friends. fixed patterns that do not read for meaning, so read what it changed. code in fences and backticks is left alone, and windows line endings (CRLF) come out as LF everywhere |
 | `voice-fix [file] [--style notes.md]` | explain, have a model rewrite against the fix list, rescore, up to 3 rounds. throws out any round that drops a number or a capitalized word from the middle of a sentence. a number is its digits with their inner dots and commas, so `1.5` turned into `1.5.1` or `3` into `3.5` counts as dropped, while a sign or unit around it (`v1.5`, `$5`, `50%`) is not checked. a name that starts a sentence and a link are not checked either, so read the result |
 
 `voice-fix` uses `claude -p` by default, which means **the draft (and your `--style` notes) go to anthropic** like any other claude code prompt, and that `voice-fix` needs the `claude` command installed and signed in. everything else in this tool stays local. `--rewriter "<cmd>"` swaps in any shell command that reads a prompt on stdin and prints text, a local model included.
