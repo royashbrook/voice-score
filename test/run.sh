@@ -69,4 +69,17 @@ awk -v p="$p" -v a="$a" 'BEGIN{exit !(p > 0.5 && a < 0.5)}' || fail "scores wron
 echo "Certainly! Here is a comprehensive summary." | node "$here/bin/voice-score" explain | jq -e '.toward_agent|length > 0' >/dev/null || fail "explain names no pushes"
 [ "$(echo 'However, it works; ok — done.' | node "$here/bin/voice-mech")" = "But it works. Ok, done." ] || fail "voice-mech output changed"
 [ "$(printf 'use `a; b` for 2019–2021\nship it and let me know if it breaks' | node "$here/bin/voice-mech")" = "$(printf 'use `a; b` for 2019–2021\nship it and let me know if it breaks')" ] || fail "voice-mech touched code, a range, or a mid-line phrase"
-echo "ok: corpus filters, train, score, explain, mech"
+
+# voice-fix, with a stub rewriter so no model is called
+agentish="here is a comprehensive summary of the changes I made to the authentication module"
+youish="ok so yeah lets just ship it and see what breaks lol, i mean it's fine"
+fix() { # draft rewrite: final text on stdout, the trajectory in $tmp/fix.err
+  printf '%s' "$2" > "$tmp/rewrite.txt"
+  printf '%s\n' "$1" | node "$here/bin/voice-fix" --rounds 1 --rewriter "cat >/dev/null; cat '$tmp/rewrite.txt'" 2>"$tmp/fix.err"
+}
+took() { [ "$(fix "$1" "$2")" = "$2" ] || fail "voice-fix threw out a good rewrite ($3): $(grep kept_facts "$tmp/fix.err")"; }
+kept() { [ "$(fix "$1" "$2")" = "$1" ] || fail "voice-fix accepted a bad rewrite ($3)"; }
+took "$agentish, it took 1.5 hours and cost 1,000." "$youish. took 1.5 hours and cost 1,000" "a decimal that survived"
+kept "$agentish, it took 1.5 hours." "$youish. took 11.5 hours" "1.5 is not inside 11.5"
+kept "$agentish, it took 1.5 hours." "$youish. took 1x5 hours" "the dot in 1.5 is a dot"
+echo "ok: corpus filters, train, score, explain, mech, fix"

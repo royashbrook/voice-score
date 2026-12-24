@@ -30,7 +30,7 @@ const facts = (t) => {
   return out;
 };
 // whole-token match, so "3" is not found inside "13"
-const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\const missing = (from, to) => { const lo = to.toLowerCase(); return [...facts(from)].filter((f) => !lo.includes(f)); };');
+const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const missing = (from, to) => { const lo = to.toLowerCase(); return [...facts(from)].filter((f) => !new RegExp(`(^|[^\\w])${esc(f)}([^\\w]|$)`).test(lo)); };
 
 function rewrite(text, ex) {
