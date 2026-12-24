@@ -80,6 +80,9 @@ same 'Of course not. We never agreed to that.'                       # an opener
 same 'Absolutely nothing changed.'
 same 'Tom &amp; Jerry'                                               # the semicolon of an html entity
 same '— Einstein'                                                    # a dash with nothing before it
+same 'Feel free to run `npm test` to verify.'                         # a closing line that holds code is kept, code and all
+same 'done.\nLet me know if you see `a; b` break'
+[ "$(mech 'ship it.\nFeel free to reach out.')" = "ship it." ] || fail "voice-mech kept a stock closer"
 [ "$(mech 'Certainly! Here it is.')" = "Here it is." ] || fail "voice-mech kept a stock opener"
 [ "$(mech 'Of course, here it is.')" = "here it is." ] || fail "voice-mech left a comma behind a stock opener"
 

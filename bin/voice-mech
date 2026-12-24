@@ -50,9 +50,13 @@ let t = parts.map((p, i) => i % 2 ? `\u0000${code.push(p) - 1}\u0000` : prose(p.
 // stock openers and closers: only as a whole opening, or a whole closing line. an opener has to
 // stand alone ("Certainly!", "Of course, ..."): "Of course not." is a sentence, not an opener
 t = t.replace(/^(?:great question|certainly|absolutely|sure thing|of course|i'd be happy to help(?: with that)?|happy to help)(?:[.!:,]+[ \t]*|[ \t]*(?=\n|$))/i, '');
-t = t.replace(/(^|\n)(?:let me know if (?:you|there)[^\n]*|i hope this helps[^\n]*|feel free to [^\n]*|hope that helps[^\n]*)\s*$/i, '$1');
+// a closing line that holds code says something, so it stays: no rule here may match a held-out span
+t = t.replace(/(^|\n)(?:let me know if (?:you|there)|i hope this helps|feel free to |hope that helps)[^\n\u0000]*\s*$/i, '$1');
 t = t.replace(/(^|\n)to summarize,?[ \t]*/gi, '$1');
 // trailing whitespace, except a markdown hard break (exactly two spaces)
 t = t.replace(/[ \t]+$/gm, (m) => m === '  ' ? m : '').replace(/\n{3,}/g, '\n\n').trim();
-t = t.replace(/\u0000(\d+)\u0000/g, (m, i) => code[i]);
+let back = 0;
+t = t.replace(/\u0000(\d+)\u0000/g, (m, i) => { back++; return code[i]; });
+// every held-out span has to come back. if a rule above ever eats one, fail loudly instead of printing text with code missing
+if (back !== code.length) { process.stderr.write('voice-mech: lost a code span while cleaning up, nothing printed. please report the input.\n'); process.exit(1); }
 process.stdout.write(t + '\n');
