@@ -34,14 +34,16 @@ fix what it names, score again. one pass on a blog post of mine took it from 0.6
 
 ## what setup does
 
-1. **corpus**: reads `~/.claude/projects` and `~/.codex/sessions`. what you typed is labeled `you`, what the agent wrote is labeled `agent`. it skips anything a program wrote into your prompt: sub-agent and helper prompts, codex `exec` runs, harness reminders, slash commands, and messages with pasted code.
+1. **corpus**: reads `~/.claude/projects` and `~/.codex/sessions`. what you typed is labeled `you`, what the agent wrote is labeled `agent`. it skips anything a program wrote into your prompt: sub-agent and helper prompts, codex `exec` runs, harness reminders, slash commands, and messages with a fenced code block (three backticks). a paste with no fence around it, a stack trace or someone else's email, still counts as you.
 2. **train**: fits the model and prints accuracy on 10% of your text it held back.
 
 it all goes in `~/.voice-score` (or `$VOICE_SCORE_HOME`), readable only by you on mac and linux. on windows it gets your normal user folder permissions. with fewer than ~200 messages on either side it refuses to train, because the model would be guessing (`--force yes` if you want it anyway).
 
 ## the one thing to check
 
-tools that type into your prompt look exactly like you. a notification bot, a hook, a scheduler. `corpus` prints your most repeated openings, because a person rarely starts ten messages the same way. if one of them is a tool, add a regex to `~/.voice-score/ignore` (one per line) and run `setup` again.
+tools that type into your prompt look exactly like you. a notification bot, a hook, a scheduler. `corpus` prints your most repeated openings, because a person rarely starts ten messages the same way. if one of them is a tool, add a regex that matches it to `~/.voice-score/ignore` (one per line, a line starting with `#` is a comment) and run `setup` again.
+
+the openings are shown cut to 20 characters with numbers turned into `#`, so they are a hint, not a line to paste. for an opening shown as `"[bot] job # finished"` the ignore line would be `^\[bot\] job`.
 
 on my machine that was about half of "my" messages the first time. worth the 30 seconds.
 
@@ -51,14 +53,14 @@ on my machine that was about half of "my" messages the first time. worth the 30 
 |---|---|
 | `setup [--since 2026-01-01]` | corpus + train |
 | `corpus [--since D] [--min 15] [--max 3000]` | extract your turns and the agent's |
-| `train [files...] [--holdout 0.1] [--epochs 6]` | train on the corpus (or any `{role, text}` jsonl) |
+| `train [files...] [--holdout 0.1] [--epochs 6]` | train on the corpus (or any jsonl of `{"role": "you", "text": "..."}` lines. only the role `you` counts as you, any other role counts as the agent) |
 | `score [file]` | `{"p_you", "verdict"}` for a file or stdin |
 | `explain [file]` | the score, plus the words and shape stats that pushed it |
 | `eval <file>` | accuracy on a labeled jsonl |
-| `voice-mech [file] [--lowercase yes]` | free, deterministic cleanup: em-dashes, bold, semicolons, "Certainly!", "however" and friends |
-| `voice-fix [file] [--style notes.md]` | explain, have a model rewrite against the fix list, rescore, up to 3 rounds. throws out any round that drops a number or a name |
+| `voice-mech [file] [--lowercase yes]` | free, deterministic cleanup: em-dashes, bold, semicolons, "Certainly!", "however" and friends. fixed patterns that do not read for meaning, so read what it changed. code in fences and backticks is left alone, and windows line endings (CRLF) come out as LF everywhere |
+| `voice-fix [file] [--style notes.md]` | explain, have a model rewrite against the fix list, rescore, up to 3 rounds. throws out any round that drops a number or a capitalized word from the middle of a sentence. a number is its digits with their inner dots and commas, so `1.5` turned into `1.5.1` or `3` into `3.5` counts as dropped, while a sign or unit around it (`v1.5`, `$5`, `50%`) is not checked. a name that starts a sentence and a link are not checked either, so read the result |
 
-`voice-fix` uses `claude -p` by default, which means **the draft (and your `--style` notes) go to anthropic** like any other claude code prompt. everything else in this tool stays local. `--rewriter "<cmd>"` swaps in any shell command that reads a prompt on stdin and prints text, a local model included.
+`voice-fix` uses `claude -p` by default, which means **the draft (and your `--style` notes) go to anthropic** like any other claude code prompt, and that `voice-fix` needs the `claude` command installed and signed in. everything else in this tool stays local. `--rewriter "<cmd>"` swaps in any shell command that reads a prompt on stdin and prints text, a local model included.
 
 ## honest limits
 
@@ -70,7 +72,18 @@ on my machine that was about half of "my" messages the first time. worth the 30 
 
 ## as an agent skill
 
-`SKILL.md` makes this a skill for claude code or codex. install it globally first (`npm i -g @royashbrook/voice-score`), then the agent runs `explain` on its own drafts before you see them, fixes the pushes, and tells you the score.
+`SKILL.md` makes this a skill for claude code or codex. install the commands globally first (`npm i -g @royashbrook/voice-score`), then copy `SKILL.md` into a `voice-score` folder where your agent reads skills. for claude code:
+
+```sh
+mkdir -p ~/.claude/skills/voice-score
+cp "$(npm root -g)/@royashbrook/voice-score/SKILL.md" ~/.claude/skills/voice-score/
+```
+
+then the agent runs `explain` on its own drafts before you see them, fixes the pushes, and tells you the score.
+
+## tests
+
+`npm test` runs an end-to-end check on fake transcripts. it needs bash and jq.
 
 ## license
 
