@@ -87,4 +87,10 @@ took "$(printf '# Overview\n- Improved the comprehensive summary\n- Added the au
 kept "$agentish, as agreed with Sarah." "$youish" "a name in the middle of a sentence"
 kept "$agentish, as agreed with Jane Doe." "$youish, jane agreed" "the second word of a full name"
 kept "$agentish, all completed." "" "an empty rewrite"
+
+# a missing claude command and a broken ignore line say what to do instead of dumping a stack
+nodebin="$(command -v node)"; mkdir -p "$tmp/nopath"
+echo "$agentish." | PATH="$tmp/nopath" "$nodebin" "$here/bin/voice-fix" --rounds 1 >/dev/null 2>"$tmp/noclaude.err" && fail "voice-fix succeeded with no rewriter"
+grep -q -- '--rewriter' "$tmp/noclaude.err" || fail "voice-fix without claude does not point at --rewriter"
+grep -q 'spawnSync' "$tmp/noclaude.err" && fail "voice-fix without claude dumps a stack trace"
 echo "ok: corpus filters, train, score, explain, mech, fix"

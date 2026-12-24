@@ -46,6 +46,7 @@ function rewrite(text, ex) {
   const r = custom
     ? spawnSync(custom, { shell: true, input: prompt, encoding: 'utf8', maxBuffer: 1 << 24 })
     : spawnSync('claude', ['-p'], { input: prompt, encoding: 'utf8', maxBuffer: 1 << 24, env: { ...process.env, CLAUDECODE: undefined } });
+  if (r.error && r.error.code === 'ENOENT' && !custom) { process.stderr.write('voice-fix needs the claude command (claude code) for its default rewriter, and it is not on your path.\ninstall it, or pass your own: --rewriter "<cmd>"\n'); process.exit(1); }
   if (r.error) throw r.error;
   if (r.status !== 0) { process.stderr.write('rewriter failed:\n' + (r.stderr || '').slice(-400) + '\n'); process.exit(1); }
   return r.stdout.replace(/^<<<TEXT\n?|\n?TEXT>>>$/g, '').trim();
