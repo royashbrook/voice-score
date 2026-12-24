@@ -6,6 +6,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp" VOICE_SCORE_HOME="$tmp/vs"
 fail() { echo "FAIL: $*"; exit 1; }
+command -v jq >/dev/null || fail "the tests need jq on the path"
 
 mkdir -p "$HOME/.claude/projects/p1/s1/subagents" "$HOME/.codex/sessions/2026/09/01" "$VOICE_SCORE_HOME"
 you=(); agent=()

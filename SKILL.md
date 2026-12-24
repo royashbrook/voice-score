@@ -16,7 +16,8 @@ the commands come from `npm i -g @royashbrook/voice-score` (voice-score, voice-m
 for a model at `~/.voice-score/model.json` (or `$VOICE_SCORE_HOME`). if there is none, run
 `voice-score setup` and show the user the "most repeated openings" list it prints.
 ask whether any of those are a tool rather than them. if so, add a regex per tool to
-`~/.voice-score/ignore` and run setup again. do not skip this: bot and hook text in the "you" class
+`~/.voice-score/ignore` and run setup again. the list shows each opening cut short with numbers
+as `#`, so write a regex for it (`^\[bot\] job`), do not paste the line. do not skip this: bot and hook text in the "you" class
 is the main way this model goes wrong.
 
 ## on a draft the user will send as their own
@@ -29,7 +30,8 @@ is the main way this model goes wrong.
 4. score again. hand the user the draft WITH its score (`p_you`), so they can judge the number too.
 
 `voice-fix` automates steps 2 and 3 with a model rewrite. its default rewriter is `claude -p`, so the
-draft leaves the machine: say so if the text is sensitive. prefer hand edits on anything with
+draft leaves the machine: say so if the text is sensitive. it only checks that numbers and
+mid-sentence capitalized words survived, so compare names and links yourself. prefer hand edits on anything with
 tables, links or code, where a rewrite can break structure.
 
 ## limits to say out loud
