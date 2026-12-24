@@ -82,4 +82,8 @@ kept() { [ "$(fix "$1" "$2")" = "$1" ] || fail "voice-fix accepted a bad rewrite
 took "$agentish, it took 1.5 hours and cost 1,000." "$youish. took 1.5 hours and cost 1,000" "a decimal that survived"
 kept "$agentish, it took 1.5 hours." "$youish. took 11.5 hours" "1.5 is not inside 11.5"
 kept "$agentish, it took 1.5 hours." "$youish. took 1x5 hours" "the dot in 1.5 is a dot"
+took "Certainly! $agentish." "$youish" "the first word of the draft is not a name"
+took "$(printf '# Overview\n- Improved the comprehensive summary\n- Added the authentication module')" "$youish" "the first word of a heading or bullet is not a name"
+kept "$agentish, as agreed with Sarah." "$youish" "a name in the middle of a sentence"
+kept "$agentish, as agreed with Jane Doe." "$youish, jane agreed" "the second word of a full name"
 echo "ok: corpus filters, train, score, explain, mech, fix"

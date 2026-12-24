@@ -2,8 +2,9 @@
 // voice-fix: turn a score into an edit. explain the text, hand the pushes (never the score) to a
 // rewriter as the instruction list, rescore, repeat until the target holds or the rounds run out.
 // the content is held fixed mechanically: every number and mid-sentence capitalized word in the
-// input must survive a round, or that round is thrown away. the rewriter never sees the score, so
-// it cannot chase it.
+// input must survive a round, or that round is thrown away. that is a floor, not a proof: a name
+// that starts a sentence or a line, a lowercase name and a link are not checked, so read the result.
+// the rewriter never sees the score, so it cannot chase it.
 //
 // usage: voice-fix [file] [--target 0.9] [--rounds 3] [--style <guide.md>] [--rewriter "<cmd>"]
 //   reads the file or stdin. final text on stdout, the round-by-round trajectory on stderr.
@@ -22,11 +23,15 @@ const style = arg('--style') ? fs.readFileSync(arg('--style'), 'utf8') : '';
 
 const explain = (text) => JSON.parse(execFileSync(process.execPath, [SCORE, 'explain', ...(MODEL ? ['--model', MODEL] : [])], { input: text, encoding: 'utf8' }));
 // the facts that must survive: numbers, and capitalized words that are not sentence starts
-// (a name mid-sentence is a fact, "It" at the start of one is grammar). compared case-blind.
+// (a name mid-sentence is a fact, "It" at the start of one is grammar). the first word of the
+// text, of a line, of a bullet or of a heading is a start too. compared case-blind.
 const facts = (t) => {
   const out = new Set();
   for (const m of t.matchAll(/\d[\d.,%]*\d|\d/g)) out.add(m[0]);
-  for (const m of t.matchAll(/(^|[^.!?\n]\s|[-*]\s|\(\s?)([A-Z][A-Za-z0-9]+)/g)) if (!/^(A|An|The|It|That|This|These|Those|I|We|He|She|They)$/.test(m[2])) out.add(m[2].toLowerCase());
+  for (const m of t.matchAll(/(?<=[^.!?\n]\s|\(\s?)[A-Z][A-Za-z0-9]+/g)) {
+    if (/^[\s>#*+-]*$/.test(t.slice(t.lastIndexOf('\n', m.index) + 1, m.index))) continue;
+    if (!/^(A|An|The|It|That|This|These|Those|I|We|He|She|They)$/.test(m[0])) out.add(m[0].toLowerCase());
+  }
   return out;
 };
 // whole-token match, so "3" is not found inside "13"
