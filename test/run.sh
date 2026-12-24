@@ -95,6 +95,12 @@ kept() { [ "$(fix "$1" "$2")" = "$1" ] || fail "voice-fix accepted a bad rewrite
 took "$agentish, it took 1.5 hours and cost 1,000." "$youish. took 1.5 hours and cost 1,000" "a decimal that survived"
 kept "$agentish, it took 1.5 hours." "$youish. took 11.5 hours" "1.5 is not inside 11.5"
 kept "$agentish, it took 1.5 hours." "$youish. took 1x5 hours" "the dot in 1.5 is a dot"
+# a number is compared as a whole token, so one that changed is one that was lost
+kept "$agentish, it took 1.5 hours." "$youish. took 1.5.1 hours" "1.5 became 1.5.1"
+kept "$agentish, it took 1.5 hours." "$youish. took 2.1.5 hours" "1.5 became 2.1.5"
+kept "$agentish, it took 3 hours." "$youish. took 3.5 hours" "3 became 3.5"
+kept "$agentish, it cost 1,000 overall." "$youish. cost 1,000,000 overall" "1,000 became 1,000,000"
+took "$agentish, now on v1.5 overall." "$youish. now on v1.5" "v1.5 carries the number 1.5"
 took "Certainly! $agentish." "$youish" "the first word of the draft is not a name"
 took "$(printf '# Overview\n- Improved the comprehensive summary\n- Added the authentication module')" "$youish" "the first word of a heading or bullet is not a name"
 kept "$agentish, as agreed with Sarah." "$youish" "a name in the middle of a sentence"
