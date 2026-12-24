@@ -70,6 +70,18 @@ echo "Certainly! Here is a comprehensive summary." | node "$here/bin/voice-score
 [ "$(echo 'However, it works; ok — done.' | node "$here/bin/voice-mech")" = "But it works. Ok, done." ] || fail "voice-mech output changed"
 [ "$(printf 'use `a; b` for 2019–2021\nship it and let me know if it breaks' | node "$here/bin/voice-mech")" = "$(printf 'use `a; b` for 2019–2021\nship it and let me know if it breaks')" ] || fail "voice-mech touched code, a range, or a mid-line phrase"
 
+# voice-mech: code passes through byte for byte, and prose edits stay inside their patterns
+mech() { printf "$1" | node "$here/bin/voice-mech"; }
+same() { [ "$(mech "$1")" = "$(printf "$1")" ] || fail "voice-mech changed: $1"; }
+same 'text\n\n```\na   \n\n\n\nb\n```\n\nmore'                       # blank lines and trailing spaces inside a fence
+same 'text\n\n~~~\nf(**kw); g(**kw)\n~~~\n\nmore'                    # a tilde fence is code too
+same 'Of course not. We never agreed to that.'                       # an opener is only an opener when it stands alone
+same 'Absolutely nothing changed.'
+same 'Tom &amp; Jerry'                                               # the semicolon of an html entity
+same '— Einstein'                                                    # a dash with nothing before it
+[ "$(mech 'Certainly! Here it is.')" = "Here it is." ] || fail "voice-mech kept a stock opener"
+[ "$(mech 'Of course, here it is.')" = "here it is." ] || fail "voice-mech left a comma behind a stock opener"
+
 # voice-fix, with a stub rewriter so no model is called
 agentish="here is a comprehensive summary of the changes I made to the authentication module"
 youish="ok so yeah lets just ship it and see what breaks lol, i mean it's fine"
