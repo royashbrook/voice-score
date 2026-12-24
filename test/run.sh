@@ -86,4 +86,5 @@ took "Certainly! $agentish." "$youish" "the first word of the draft is not a nam
 took "$(printf '# Overview\n- Improved the comprehensive summary\n- Added the authentication module')" "$youish" "the first word of a heading or bullet is not a name"
 kept "$agentish, as agreed with Sarah." "$youish" "a name in the middle of a sentence"
 kept "$agentish, as agreed with Jane Doe." "$youish, jane agreed" "the second word of a full name"
+kept "$agentish, all completed." "" "an empty rewrite"
 echo "ok: corpus filters, train, score, explain, mech, fix"
