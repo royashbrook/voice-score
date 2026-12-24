@@ -13,6 +13,11 @@
 'use strict';
 const fs = require('node:fs');
 const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };
+if (process.argv.includes('--help') || process.argv.includes('-h')) {
+  const head = fs.readFileSync(__filename, 'utf8').split('\n').slice(1);
+  process.stdout.write(head.slice(0, head.findIndex((l) => !l.startsWith('//'))).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
+  process.exit(0);
+}
 const positional = process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && !(all[i - 1] || '').startsWith('--'));
 const LOWER = arg('--lowercase', 'no') === 'yes';
 const input = fs.readFileSync(positional[0] || 0, 'utf8').replace(/\r/g, '');

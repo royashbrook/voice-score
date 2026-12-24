@@ -109,4 +109,10 @@ printf '[bot\n' > "$VOICE_SCORE_HOME/ignore"
 node "$here/bin/voice-score" corpus --out "$tmp/c2.jsonl" >/dev/null 2>"$tmp/ignore.err" && fail "a broken ignore line was accepted"
 grep -q 'ignore' "$tmp/ignore.err" && ! grep -q '^    at ' "$tmp/ignore.err" || fail "a broken ignore line dumps a stack trace"
 printf '^\\[bot\\]\n' > "$VOICE_SCORE_HOME/ignore"
+
+# --help prints usage and does nothing else (the empty path keeps voice-fix from reaching a rewriter)
+for c in voice-score voice-mech voice-fix; do
+  PATH="$tmp/nopath" "$nodebin" "$here/bin/$c" --help </dev/null 2>&1 | grep -q "usage" || fail "$c --help prints no usage"
+  PATH="$tmp/nopath" "$nodebin" "$here/bin/$c" --help </dev/null >/dev/null 2>&1 || fail "$c --help exits non-zero"
+done
 echo "ok: corpus filters, train, score, explain, mech, fix"

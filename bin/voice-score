@@ -356,5 +356,5 @@ if (cmd === 'setup') {
   process.stdout.write(JSON.stringify({ p_you: Number(p.toFixed(4)), verdict: p >= 0.5 ? 'you' : 'agent', ...(text.trim().length < SHORT ? { note: 'short text, low confidence' } : {}), toward_agent: top(-1), toward_you: top(1), shape: st }, null, 1) + '\n');
 } else {
   process.stderr.write(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 21).map((l) => l.replace(/^\/\/ ?/, '')).join('\n') + '\n');
-  process.exit(cmd ? 2 : 0);
+  process.exit(cmd && !['--help', '-h', 'help'].includes(cmd) ? 2 : 0);
 }
