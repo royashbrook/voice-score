@@ -43,8 +43,8 @@ function prose(t) {
 }
 
 // split out code so nothing above can touch it: fenced blocks and `inline spans` pass through as-is
-// (``` or ~~~). they are held out until the whole-text cleanup below is done too
-const parts = input.split(/(```[\s\S]*?```|^~~~[\s\S]*?^~~~|`[^`\n]*`)/m);
+// (``` or ~~~, up to three spaces in). they are held out until the whole-text cleanup below is done too
+const parts = input.split(/(```[\s\S]*?```|^ {0,3}~~~[\s\S]*?^ {0,3}~~~|`[^`\n]*`)/m);
 const code = [];
 let t = parts.map((p, i) => i % 2 ? `\u0000${code.push(p) - 1}\u0000` : prose(p.replace(/\u0000/g, ''))).join('');
 // stock openers and closers: only as a whole opening, or a whole closing line. an opener has to

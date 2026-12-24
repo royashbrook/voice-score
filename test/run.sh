@@ -76,6 +76,9 @@ mech() { printf "$1" | node "$here/bin/voice-mech"; }
 same() { [ "$(mech "$1")" = "$(printf "$1")" ] || fail "voice-mech changed: $1"; }
 same 'text\n\n```\na   \n\n\n\nb\n```\n\nmore'                       # blank lines and trailing spaces inside a fence
 same 'text\n\n~~~\nf(**kw); g(**kw)\n~~~\n\nmore'                    # a tilde fence is code too
+same 'text\n\n  ~~~\n  a; b\n  ~~~\n\nmore'                           # a fence may sit up to three spaces in
+same 'text\n\n   ~~~\n   a; b\n   ~~~\n\nmore'
+same 'text\n\n   ```\n   a; b\n\n\n\n   c\n   ```\n\nmore'
 same 'Of course not. We never agreed to that.'                       # an opener is only an opener when it stands alone
 same 'Absolutely nothing changed.'
 same 'Tom &amp; Jerry'                                               # the semicolon of an html entity
